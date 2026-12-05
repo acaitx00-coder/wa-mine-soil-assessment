@@ -1,210 +1,72 @@
 ---
-title: "Geochemical and Ecological Risk Assessment of Surface Soils at Yalgoo Mineral Field, WA"
+title: "Surface soil metal screening in the Yalgoo Mineral Field"
 author: "Kacey Cheng"
-date: "`r Sys.Date()`"
-output:
-  html_document:
-    toc: true
-    theme: flatly
+output: html_document
 ---
 
+I screened historical WAMEX surface soil records for copper, nickel, lead and zinc. I used the results to identify locations worth resampling and to check how survey coverage affects the interpretation of high values.
+
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
-                      fig.align = "center", dpi = 300)
-
-# Load packages from the ENVT4461 spatial & reporting workflow
-need <- c("sp", "sf", "maptiles", "prettymapr", "flextable", "officer")
-for(pkg in need){
-  if(!require(pkg, character.only = TRUE)){
-    install.packages(pkg)
-    library(pkg, character.only = TRUE)
-  }
-}
-
-set_flextable_defaults(font.family = "Arial", font.size = 9,
-                       theme_fun = "theme_booktabs", padding = 2,
-                       na_str = "-")
-```
-
-## 1. Data Cleaning & Spatial Projection
-
-We import the WAMEX surface soil geochemistry dataset (`ss_assay_pivoted_2.csv`), standardize below-detection-limit (BDL) negative values (`-10`) to `NA`, and project WGS84 geographic coordinates (`EPSG:4326`) to UTM Zone 50S (`EPSG:32750`).
-
-```{r data-cleaning}
-# Read raw lines and fix WAMEX unescaped comma-quote formatting in sampleid
-raw_lines <- readLines("ss_assay_pivoted.csv", warn = FALSE)
-clean_lines <- gsub('"," ', ' - ', raw_lines, fixed = TRUE)
-soil <- read.csv(text = clean_lines, stringsAsFactors = FALSE,
-                 check.names = FALSE, na.strings = c("NA", "NULL", ""))
-
-# Standardize metal column names (mg/kg) and convert BDL values (<= 0) to NA
-metal_cols <- c("Cu_PPM", "Ni_PPM", "Pb_PPM", "Zn_PPM")
-clean_names <- c("Cu", "Ni", "Pb", "Zn")
-for(i in seq_along(metal_cols)){
-  vals <- as.numeric(soil[[metal_cols[i]]])
-  vals[vals <= 0] <- NA
-  soil[[clean_names[i]]] <- vals
-}
-
-# Convert coordinates to sf object and project to UTM Zone 50S (EPSG:32750)
-soil$longitude <- as.numeric(soil$longitude)
-soil$latitude <- as.numeric(soil$latitude)
-soil_sf <- st_as_sf(soil, coords = c("longitude", "latitude"), crs = 4326) |>
-  st_transform(crs = st_crs(32750))
-
-# Extract projected Easting and Northing (m) for base R spatial plotting
-coords_utm <- st_coordinates(soil_sf)
-soil$Easting <- coords_utm[, 1]
-soil$Northing <- coords_utm[, 2]
-soil$company <- factor(soil$company)
-
-# Helper functions reused from ENVT4461 workflow
-summ_one <- function(df, vars){
-  out <- data.frame(Variable = vars,
-                    mean = NA, sd = NA, min = NA, median = NA, max = NA, n = NA, nNA = NA)
-  for(i in seq_along(vars)){
-    x <- df[[vars[i]]]
-    nvalid <- length(na.omit(x))
-    out$n[i] <- nvalid
-    out$nNA[i] <- sum(is.na(x))
-    if(nvalid > 0){
-      out$mean[i] <- mean(x, na.rm = TRUE)
-      out$sd[i] <- sd(x, na.rm = TRUE)
-      out$min[i] <- min(x, na.rm = TRUE)
-      out$median[i] <- median(x, na.rm = TRUE)
-      out$max[i] <- max(x, na.rm = TRUE)
-    }
-  }
-  out
-}
-
-format_ft <- function(df, caption, font_size = 9){
-  flextable(df) |>
-    bold(part = "header") |>
-    fontsize(size = font_size, part = "all") |>
-    align(align = "right", part = "body") |>
-    align(j = 1, align = "left", part = "all") |>
-    valign(valign = "center", part = "all") |>
-    set_caption(caption = caption) |>
-    autofit()
-}
-```
-
-## 2. Ecological Guideline Comparison & Spatial Zone Testing
-
-We compare surface soil metal concentrations against conservative Ecological Investigation Levels (EILs; NEPC Schedule B5a) and partition valid samples along the median UTM Northing into a northern **Mineralised Core Zone** and a southern **Peripheral Buffer Zone** to test spatial dispersion using Kruskal-Wallis tests.
-
-```{r guideline-and-zone-test}
-# 1. Define conservative NEPC Schedule B5a EILs (mg/kg)
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, error = FALSE)
+lines <- readLines("ss_assay_pivoted.csv", warn = FALSE)
+soil <- read.csv(text = gsub('"," ', ' - ', lines, fixed = TRUE),
+                 na.strings = c("", "NA", "NULL"), check.names = FALSE)
 metals <- c("Cu", "Ni", "Pb", "Zn")
-eil_vals <- c(Cu = 22, Ni = 30, Pb = 480, Zn = 27)
-
-# Overall summary and EIL exceedance table (reusing summ_one & format_ft)
-metal_sum <- summ_one(soil, metals)
-metal_sum$EIL <- eil_vals[metal_sum$Variable]
-metal_sum$n_exceed <- mapply(function(v, eil) sum(soil[[v]] > eil, na.rm = TRUE),
-                             metal_sum$Variable, metal_sum$EIL)
-metal_sum$pct_exceed <- round(100 * metal_sum$n_exceed / metal_sum$n, 1)
-
-eil_tab <- data.frame(
-  Element = metal_sum$Variable,
-  `EIL (mg/kg)` = metal_sum$EIL,
-  `Median (mg/kg)` = round(metal_sum$median, 2),
-  `Max (mg/kg)` = round(metal_sum$max, 2),
-  `Valid n` = metal_sum$n,
-  `Exceedances (> EIL)` = paste0(metal_sum$n_exceed, "/", metal_sum$n,
-                                 " (", metal_sum$pct_exceed, "%)"),
-  check.names = FALSE
-)
-
-format_ft(eil_tab, "Table 1. Summary statistics and EIL comparison for surface soil metals (mg/kg).")
-
-# 2. Partition valid multi-metal samples into North (Core) vs South (Buffer)
-valid_soil <- soil[rowSums(!is.na(soil[, metals])) > 0, ]
-cutoff_north <- median(valid_soil$Northing, na.rm = TRUE)
-valid_soil$Zone <- factor(ifelse(valid_soil$Northing >= cutoff_north,
-                                 "Core (North)", "Buffer (South)"))
-
-# Kruskal-Wallis test across spatial zones
-zone_tab <- data.frame(
-  Element = metals,
-  `Core Median` = NA,
-  `Buffer Median` = NA,
-  `Kruskal-Wallis P` = NA,
-  check.names = FALSE
-)
-
-for(i in seq_along(metals)){
-  v <- metals[i]
-  zone_tab$`Core Median`[i] <- round(median(valid_soil[valid_soil$Zone == "Core (North)", v], na.rm = TRUE), 2)
-  zone_tab$`Buffer Median`[i] <- round(median(valid_soil[valid_soil$Zone == "Buffer (South)", v], na.rm = TRUE), 2)
-  zone_tab$`Kruskal-Wallis P`[i] <- signif(kruskal.test(valid_soil[[v]] ~ valid_soil$Zone)$p.value, 3)
-}
-
-format_ft(zone_tab, "Table 2. Spatial comparison between Mineralised Core and Peripheral Buffer zones.")
+values <- soil[paste0(metals, "_PPM")]
+names(values) <- metals
+values[values <= 0] <- NA
+use <- rowSums(!is.na(values)) > 0
+coords <- terra::project(as.matrix(soil[use, c("longitude", "latitude")]),
+                         from = "EPSG:4326", to = "EPSG:32750")
+values <- values[use, ]
+group <- ifelse(coords[, 2] >= median(coords[, 2]), "North", "South")
+screen <- c(Cu = 22, Ni = 30, Pb = 480, Zn = 27)
+n <- colSums(!is.na(values))
+above <- colSums(sweep(as.matrix(values), 2, screen, ">"), na.rm = TRUE)
 ```
 
-## 3. Spatial Distribution of Soil Metals
+## Screening results
 
-To visualise spatial dispersion and localised hotspots, we overlay concentration-scaled sample bubbles onto high-resolution satellite imagery (`Esri.WorldImagery`, UTM Zone 50S). Samples exceeding site-specific EILs are highlighted with solid red circles.
+Of `r nrow(soil)` records, `r sum(use)` contained a positive result for at least one target metal. I excluded missing and non-positive results from each metal's denominator. These counts describe the samples available for screening. The archive includes different analytical methods and detection limits.
 
-```{r spatial-maps, fig.width=6.5, fig.height=7.2}
-# 1. Define UTM Zone 50S map extent and fetch satellite basemap
-map_extent <- st_as_sf(data.frame(x = c(493250, 494950),
-                                  y = c(6805300, 6807100)),
-                       coords = c("x", "y"), crs = st_crs(32750))
-sat_tiles <- get_tiles(map_extent, provider = "Esri.WorldImagery", crop = TRUE, zoom = 15)
-map_frame <- st_coordinates(map_extent)
-
-# 2. Proportional bubble scaling function (reused from ENVT4461 workflow)
-scale_cex <- function(x){
-  out <- rep(0.70, length(x))
-  ok <- !is.na(x)
-  if(sum(ok) > 1){
-    lo <- min(x[ok], na.rm = TRUE)
-    hi <- as.numeric(quantile(x[ok], 0.95, na.rm = TRUE))
-    if(hi > lo){
-      xx <- pmin(x[ok], hi)
-      out[ok] <- 0.65 + 1.55 * sqrt((xx - lo) / (hi - lo))
-    }
-  }
-  out[!ok] <- NA
-  out
-}
-
-# 3. Plotting function for each metal panel
-plot_metal_map <- function(v){
-  x <- valid_soil[[v]]
-  ok <- !is.na(x)
-  psize <- scale_cex(x)
-  xy <- cbind(valid_soil$Easting, valid_soil$Northing)
-  is_bad <- !is.na(x) & (x > eil_vals[v])
-
-  plot(map_frame, type = "n", asp = 1, xaxs = "i", yaxs = "i",
-       xlab = "", ylab = "", axes = FALSE)
-  plot_tiles(sat_tiles, add = TRUE)
-
-  points(xy[ok, ], pch = 21,
-         bg = ifelse(is_bad[ok], "red", "white"),
-         col = "grey15", cex = psize[ok], lwd = 0.8)
-
-  title(main = paste0(v, " (EIL = ", eil_vals[v], " mg/kg)"), cex.main = 0.95)
-  if(v == "Cu"){
-    legend("bottomright", bg = "#ffffffdd", box.col = "white", cex = 0.68,
-           legend = c("Below EIL", "Exceeds EIL", "Larger = higher"),
-           pch = c(21, 21, 21), pt.bg = c("white", "red", "white"),
-           col = "grey15", pt.cex = c(1.0, 1.0, 1.7), lwd = 0.8)
-  }
-  box()
-}
-
-# 4. Render 2x2 multi-panel map
-par(mfrow = c(2, 2), mar = c(0.6, 0.6, 1.5, 0.4), oma = c(0, 0, 0, 0))
-for(v in metals) plot_metal_map(v)
-par(mfrow = c(1, 1))
+```{r screening}
+knitr::kable(data.frame(Metal = metals, Samples = n,
+  Median = round(sapply(values, median, na.rm = TRUE), 2),
+  Maximum = sapply(values, max, na.rm = TRUE),
+  Comparison = unname(screen), Above = above,
+  Percent = round(100 * above / n, 1)), row.names = FALSE,
+  caption = "Concentrations and provisional comparison values in mg/kg.")
 ```
 
-## 4. Conclusion & Data Limitations
+Copper exceeded the provisional comparison value in `r above["Cu"]` of `r n["Cu"]` samples. Three southern samples, GR2244, GR2245 and GR2246, contained 140, 120 and 70 mg/kg zinc respectively. Copper at these locations ranged from 40 to 60 mg/kg. I would revisit these locations first and collect nearby reference samples from comparable soils.
 
-This report serves primarily as a reproducible R coding and spatial data-processing exercise practising WGS84-to-UTM coordinate projection, non-parametric hypothesis testing and multi-panel satellite mapping—rather than a formal environmental risk assessment.
+## Spatial pattern
 
+I split the samples at their median UTM northing to describe the spatial contrast. I used the same division for each metal. Historical surveys and analytical methods are unevenly distributed between the two groups, which limits what a small p-value can tell us about geology or mining.
+
+```{r groups}
+knitr::kable(data.frame(Metal = metals,
+  North_median = round(sapply(values[group == "North", ], median, na.rm = TRUE), 2),
+  South_median = round(sapply(values[group == "South", ], median, na.rm = TRUE), 2),
+  Kruskal_Wallis_p = signif(sapply(values, function(x) kruskal.test(x ~ group)$p.value), 3)),
+  row.names = FALSE, caption = "Median concentrations (mg/kg) and exploratory rank tests.")
+```
+
+```{r maps, fig.width=8, fig.height=7, fig.cap="WGS84 / UTM zone 50S. Each dot marks a sample with a positive result. Rust indicates a value above the provisional comparison. Larger dots indicate higher concentrations within each panel, capped at the 95th percentile for display."}
+par(mfrow=c(2,2), mar=c(3.8,4,2,1), mgp=c(2.3,.65,0))
+for (metal in metals) {
+  x <- values[[metal]]
+  cap <- as.numeric(quantile(x, .95, na.rm=TRUE))
+  plot(coords / 1000, type="n", asp=1, main=metal, xlab="Easting (km)", ylab="Northing (km)")
+  points(coords / 1000, pch=21, bg=ifelse(x > screen[metal], "#b34c29", "#87b4ae"),
+         col="#40514f", cex=.5 + sqrt(pmin(x, cap) / cap))
+}
+```
+
+## Follow-up
+
+I would check sampling depths, preparation methods and detection-limit codes in the original exploration reports before comparing batches. The four nickel results above 30 mg/kg come from a single survey (A97137). Matched reference soils and a consistent analytical method would help distinguish local enrichment from differences between surveys.
+
+The comparison values are provisional. A site-specific ecological investigation level requires appropriate land-use, background and soil information. These results support follow-up sampling. Establishing ecological risk would also require evidence of exposure. [WA guidance on contaminated site assessment](https://www.wa.gov.au/government/publications/guideline-assessment-and-management-of-contaminated-sites)
+
+**Data:** WAMEX historical surface sample and assay records. The three CSVs in this repository retain the supplied sample, assay and pivoted tables.
