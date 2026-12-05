@@ -48,8 +48,8 @@ I split the samples at their median UTM northing to describe the spatial contras
 knitr::kable(data.frame(Metal = metals,
   North_median = round(sapply(values[group == "North", ], median, na.rm = TRUE), 2),
   South_median = round(sapply(values[group == "South", ], median, na.rm = TRUE), 2),
-  Kruskal_Wallis_p = signif(sapply(values, function(x) kruskal.test(x ~ group)$p.value), 3)),
-  row.names = FALSE, caption = "Median concentrations (mg/kg) and exploratory rank tests.")
+  Kruskal_Wallis_p = format.pval(sapply(values, function(x) kruskal.test(x ~ group)$p.value), digits=3, eps=1e-15)),
+  row.names = FALSE, col.names=c("Metal","North median","South median","Kruskal–Wallis p"), caption = "Median concentrations (mg/kg) and exploratory rank tests.")
 ```
 
 ```{r maps, fig.width=8, fig.height=7, fig.cap="WGS84 / UTM zone 50S. Each dot marks a sample with a positive result. Rust indicates a value above the provisional comparison. Larger dots indicate higher concentrations within each panel, capped at the 95th percentile for display."}
